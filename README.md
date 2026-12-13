@@ -221,6 +221,24 @@ Without that override the symptom is specifically confusing: the basemap and fon
 they are deployed — while a bumped `POV_DATA_VERSION` points at a prefix that only exists locally,
 so every boundary overlay silently vanishes and the map looks broken rather than misconfigured.
 
+## Releasing
+
+`.github/workflows/release.yml` builds every pull request (typecheck, `bun run build`, the
+conformance harness). On a push to `main` that touches `src/`, `package.json`, the lockfile or the
+workflow, it also runs `bun run deploy` in the `production` environment, which holds the `R2_*`
+secrets and only deploys from `main`. `workflow_dispatch` does the same with a choice of target.
+
+Re-running is safe. `deploy` skips any versioned key (`basemap-*`, `pov/*`) already in the bucket
+with the same bytes and fails if the bytes differ, so a POV change merged without a
+`POV_DATA_VERSION` bump, or upstream Natural Earth/DataMeet drift under an existing version, fails
+the run instead of silently overwriting immutable data. Fonts are unversioned and always re-uploaded.
+
+Protomaps prunes its daily builds, so `fetch` first downloads an already-deployed basemap from
+`MAP_ASSETS_URL` (default `https://maps.pug.sh`) and only runs `pmtiles extract` for a date that
+is not deployed yet.
+
+In the steps below, "deploy" means merging to `main`; the manual commands still work locally.
+
 ## Bumping the basemap
 
 1. Bump `BASEMAP_BUILD_DATE` in `src/config.ts` (this moves the `pov/` prefix too).

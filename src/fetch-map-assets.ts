@@ -11,9 +11,12 @@
 //   PROTOMAPS_BUILD_DATE=YYYYMMDD   fetch a different Protomaps build (update BASEMAP_BUILD_DATE
 //                                   in src/config.ts — and the app pin — to actually switch over)
 //   PROTOMAPS_ASSETS_REF=<ref>      pin a different protomaps/basemaps-assets ref for the fonts
+//   MAP_ASSETS_URL=<url>            CDN to try for an already-deployed basemap (default
+//                                   https://maps.pug.sh; empty to skip). Protomaps prunes its daily
+//                                   builds, so for a pinned date this is usually the only source left.
 
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { $ } from 'bun'
@@ -21,6 +24,30 @@ import { BASEMAP_BUILD_DATE, DIST, MAXZOOM } from './config'
 
 const BUILD_DATE = process.env.PROTOMAPS_BUILD_DATE ?? BASEMAP_BUILD_DATE
 const FONTS_REF = process.env.PROTOMAPS_ASSETS_REF ?? 'main'
+const MAP_ASSETS_URL = process.env.MAP_ASSETS_URL ?? 'https://maps.pug.sh'
+
+const fetchDeployedBasemap = async (dest: string) => {
+  if (!MAP_ASSETS_URL) return false
+  const url = `${MAP_ASSETS_URL}/basemap-${BUILD_DATE}.pmtiles`
+  const res = await fetch(url)
+  if (!res.ok) {
+    console.log(`Not deployed (${res.status}): ${url}`)
+    return false
+  }
+  console.log(`Downloading deployed basemap from ${url}`)
+  await mkdir(DIST, { recursive: true })
+  const partial = `${dest}.partial`
+  const written = await Bun.write(partial, res)
+  const expected = Number(res.headers.get('content-length'))
+  if (expected && written !== expected) {
+    await rm(partial, { force: true })
+    console.error(`error: truncated download (${written}/${expected} bytes) from ${url}`)
+    process.exit(1)
+  }
+  await rename(partial, dest)
+  console.log(`Done: ${dest}`)
+  return true
+}
 
 const fetchBasemap = async () => {
   const dest = join(DIST, `basemap-${BUILD_DATE}.pmtiles`)
@@ -31,6 +58,7 @@ const fetchBasemap = async () => {
     console.log(`Basemap already present: ${dest}. Delete it to re-fetch.`)
     return
   }
+  if (await fetchDeployedBasemap(dest)) return
 
   if (!Bun.which('pmtiles')) {
     console.error("error: the 'pmtiles' CLI (go-pmtiles) is required but not installed.")

@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: What to upload
+        type: choice
+        options: [all, pov, basemap, fonts]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PMTILES_VERSION: 1.31.2
+  PMTILES_SHA256: 3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f
+
+# Pinned to a commit, since a third-party action's tags can be moved.
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Pull requests build and run the conformance harness only; they never see the R2 credentials.
+    environment: ${{ github.event_name != 'pull_request' && 'production' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+
+      - run: bun install --frozen-lockfile
+
+      # Only used when the basemap is not on the CDN yet, i.e. after a BASEMAP_BUILD_DATE bump.
+      - name: Install pmtiles
+        run: |
+          archive="go-pmtiles_${PMTILES_VERSION}_Linux_x86_64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$archive" "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/$archive"
+          echo "$PMTILES_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/bin" pmtiles
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - run: bunx tsc --noEmit
+
+      - run: bun run build
+
+      - name: Deploy to R2
+        if: github.event_name != 'pull_request'
+        run: bun run deploy "$TARGET"
+        env:
+          TARGET: ${{ inputs.target || 'all' }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}

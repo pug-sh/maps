@@ -81,6 +81,34 @@ if (files.length === 0) {
   process.exit(1)
 }
 
+// Versioned keys are served with a one-year immutable TTL, so overwriting one with different bytes
+// would leave every cache on the old copy. Identical bytes are skipped; different bytes fail.
+const isImmutable = (key: string) => key.startsWith('basemap-') || key.startsWith('pov/')
+
+const sameAsRemote = async (path: string, key: string) => {
+  const remote = s3.file(key)
+  if (!(await remote.exists())) return false
+  const local = Bun.file(path)
+  if (key.endsWith('.pmtiles')) return (await remote.stat()).size === local.size
+  return Buffer.from(await remote.arrayBuffer()).equals(Buffer.from(await local.arrayBuffer()))
+}
+
+const conflicts: string[] = []
+const pending: typeof files = []
+for (const file of files) {
+  if (!isImmutable(file.key)) pending.push(file)
+  else if (await sameAsRemote(file.path, file.key)) console.log(`unchanged, skipping ${file.key}`)
+  else if (await s3.file(file.key).exists()) conflicts.push(file.key)
+  else pending.push(file)
+}
+if (conflicts.length) {
+  console.error('error: these immutable keys already exist in the bucket with different bytes:')
+  for (const key of conflicts) console.error(`  ${key}`)
+  console.error('Bump POV_DATA_VERSION (or BASEMAP_BUILD_DATE) in src/config.ts instead of overwriting.')
+  process.exit(1)
+}
+files.splice(0, files.length, ...pending)
+
 const CONCURRENCY = 20
 const totalBytes = files.reduce((sum, { path }) => sum + statSync(path).size, 0)
 let doneBytes = 0

@@ -37,7 +37,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { VectorTile } from '@mapbox/vector-tile'
 import type { Feature, FeatureCollection, MultiPolygon, Polygon, Position } from 'geojson'
-import Pbf from 'pbf'
+import { PbfReader } from 'pbf'
 import { PMTiles } from 'pmtiles'
 import {
   BASEMAP_BUILD_DATE,
@@ -321,7 +321,7 @@ const loadDisputedLines = async (
   const disputedLines = async (z: number, x: number, y: number): Promise<TileLine[]> => {
     const t = await pm.getZxy(z, x, y)
     if (!t) return []
-    const layer = new VectorTile(new Pbf(new Uint8Array(t.data))).layers['boundaries']
+    const layer = new VectorTile(new PbfReader(new Uint8Array(t.data))).layers['boundaries']
     if (!layer) return []
     const lines: TileLine[] = []
     for (let i = 0; i < layer.length; i++) {
